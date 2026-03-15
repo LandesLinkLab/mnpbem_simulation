@@ -249,3 +249,5 @@ def _cluster_positions(n, spacing):
         raise ValueError(f"n_spheres must be 1-7, got {n}")
 
     return layouts[n]
+
+

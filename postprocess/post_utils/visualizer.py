@@ -5,6 +5,7 @@ from matplotlib.colors import LogNorm, PowerNorm
 from matplotlib.patches import Circle, Rectangle
 from .geometry_cross_section import GeometryCrossSection
 from .edge_filter import get_sphere_boundaries_from_config, find_edge_artifacts
+from .core_shell_separator import CoreShellSeparator
 
 class Visualizer:
     """Handles all visualization tasks."""
@@ -1833,6 +1834,11 @@ class Visualizer:
 
         saved_files = []
 
+        separator = CoreShellSeparator(self.config)
+        is_core_shell = separator.is_core_shell_structure()
+        if is_core_shell and self.verbose:
+            print("  Core-shell structure detected — will generate cutaway views")
+
         for sc_data in data['surface_charge']:
             # Extract data
             wavelength = sc_data['wavelength']
@@ -1874,6 +1880,27 @@ class Visualizer:
                     pol_idx, moments, gap_faces, norm_method
                 )
                 saved_files.extend(files_2d)
+
+            # Core-shell cutaway views (percentile norm only)
+            if is_core_shell:
+                core_mask = separator.get_core_mask(centroids)
+                shell_mask = separator.get_shell_mask(centroids)
+                cutaway_mask = separator.get_cutaway_mask(centroids)
+
+                for mask, suf in [(core_mask, 'core'), (shell_mask, 'shell'), (cutaway_mask, 'cutaway')]:
+                    files_3d = self._plot_surface_charge_3d(
+                        vertices, faces, charge, wavelength, polarization,
+                        pol_idx, moments, 'percentile',
+                        face_mask=mask, suffix=suf
+                    )
+                    saved_files.extend(files_3d)
+
+                    files_2d = self._plot_surface_charge_2d_8views(
+                        centroids, normals, charge, wavelength, polarization,
+                        pol_idx, moments, gap_faces, 'percentile',
+                        face_mask=mask, suffix=suf
+                    )
+                    saved_files.extend(files_2d)
 
         return saved_files
 
@@ -1925,7 +1952,8 @@ class Visualizer:
         }
 
     def _plot_surface_charge_3d(self, vertices, faces, charge, wavelength, polarization,
-                                  pol_idx, moments, norm_method='linear'):
+                                  pol_idx, moments, norm_method='linear',
+                                  face_mask=None, suffix=''):
         """Create 3D surface mesh plot with charge colormap.
 
         Args:
@@ -1950,8 +1978,17 @@ class Visualizer:
         if np.iscomplexobj(charge_plot):
             charge_plot = np.real(charge_plot)
 
-        # Normalize charge based on method
+        # Normalize charge based on method (on ALL charges for consistent color scale)
         charge_normalized, norm, vmin, vmax = self._normalize_charge(charge_plot, norm_method)
+
+        # Apply face mask for core-shell visualization
+        if face_mask is not None:
+            expanded_mask = self._expand_mask_for_split_faces(faces, face_mask, faces_clean)
+            verts_tri = verts_tri[expanded_mask]
+            charge_normalized = charge_normalized[expanded_mask]
+            if len(verts_tri) == 0:
+                plt.close(fig)
+                return []
 
         # Create 3D polygon collection
         poly = Poly3DCollection(verts_tri, alpha=0.9, edgecolor='k', linewidth=0.3)
@@ -1977,7 +2014,10 @@ class Visualizer:
         # Format polarization label
         pol_str = self._format_vector_label(polarization)
         norm_label = {'linear': 'Linear', 'percentile': 'Percentile (95%)', 'power': 'Power (γ=0.2)'}
-        ax.set_title(f'Surface Charge Distribution (Plasmon Mode)\n'
+        view_type_labels = {'core': 'Core Only', 'shell': 'Shell Only', 'cutaway': 'Half-Cutaway'}
+        view_label = view_type_labels.get(suffix, '')
+        title_suffix = f' — {view_label}' if view_label else ''
+        ax.set_title(f'Surface Charge Distribution (Plasmon Mode){title_suffix}\n'
                      f'λ = {wavelength:.1f} nm, Pol = {pol_str}, Norm: {norm_label[norm_method]}',
                      fontsize=12, fontweight='bold')
 
@@ -2004,13 +2044,16 @@ class Visualizer:
 
         # Save with normalization method in filename
         base_filename = f'surface_charge_3d_pol{pol_idx}_lambda{wavelength:.0f}nm_{norm_method}'
+        if suffix:
+            base_filename = f'{base_filename}_{suffix}'
         saved = self._save_figure(fig, base_filename)
         plt.close(fig)
 
         return saved
 
     def _plot_surface_charge_2d_8views(self, centroids, normals, charge, wavelength, polarization,
-                                        pol_idx, moments, gap_faces, norm_method='linear'):
+                                        pol_idx, moments, gap_faces, norm_method='linear',
+                                        face_mask=None, suffix=''):
         """Create 8-view 2D projections (+x, -x, +y, -y, +z, -z, gap+, gap-).
 
         Args:
@@ -2050,6 +2093,9 @@ class Visualizer:
             # Filter outer surface faces for this view direction
             outer_indices = self._detect_outer_surface_faces(centroids, normals, direction)
 
+            if face_mask is not None and len(outer_indices) > 0:
+                outer_indices = outer_indices[face_mask[outer_indices]]
+
             if len(outer_indices) > 0:
                 # Get filtered centroids and charge
                 filtered_centroids = centroids[outer_indices]
@@ -2086,6 +2132,10 @@ class Visualizer:
         for idx, (view_name, face_indices, axes_idx, xlabel, ylabel) in enumerate(gap_view_configs):
             ax = axes.flat[6 + idx]
 
+            if face_mask is not None and len(face_indices) > 0:
+                face_indices = np.asarray(face_indices)
+                face_indices = face_indices[face_mask[face_indices]]
+
             if len(face_indices) > 0:
                 # Filter centroids and charge for gap-facing faces
                 gap_centroids = centroids[face_indices]
@@ -2121,7 +2171,10 @@ class Visualizer:
         # Overall title
         pol_str = self._format_vector_label(polarization)
         norm_label = {'linear': 'Linear', 'percentile': 'Percentile (95%)', 'power': 'Power (γ=0.2)'}
-        fig.suptitle(f'Surface Charge Distribution - 8 Views\n'
+        view_type_labels = {'core': 'Core Only', 'shell': 'Shell Only', 'cutaway': 'Half-Cutaway'}
+        view_label = view_type_labels.get(suffix, '')
+        title_suffix = f' — {view_label}' if view_label else ''
+        fig.suptitle(f'Surface Charge Distribution - 8 Views{title_suffix}\n'
                      f'λ = {wavelength:.1f} nm, Pol = {pol_str}, Norm: {norm_label[norm_method]}',
                      fontsize=13, fontweight='bold')
 
@@ -2136,6 +2189,8 @@ class Visualizer:
 
         # Save with normalization method in filename
         base_filename = f'surface_charge_8views_pol{pol_idx}_lambda{wavelength:.0f}nm_{norm_method}'
+        if suffix:
+            base_filename = f'{base_filename}_{suffix}'
         saved = self._save_figure(fig, base_filename)
         plt.close(fig)
 
@@ -2377,4 +2432,20 @@ class Visualizer:
             face_idx += 1
 
         return np.array(charge_plot)
+
+    def _expand_mask_for_split_faces(self, faces, mask, faces_clean):
+        if len(faces_clean) == len(mask):
+            return mask
+
+        expanded = np.empty(len(faces_clean), dtype=bool)
+        out_idx = 0
+        for i in range(len(faces)):
+            expanded[out_idx] = mask[i]
+            out_idx += 1
+            if faces.shape[1] == 4 and not np.isnan(faces[i, 3]):
+                expanded[out_idx] = mask[i]
+                out_idx += 1
+
+        return expanded
+
 

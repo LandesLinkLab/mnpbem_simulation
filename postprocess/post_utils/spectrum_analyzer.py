@@ -350,3 +350,4 @@ class SpectrumAnalyzer:
                 enhancement['pol2_vs_pol3'] = max_vals[1] / max_vals[2] if max_vals[2] > 0 else 0
         
         return enhancement
+

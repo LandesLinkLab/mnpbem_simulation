@@ -1865,21 +1865,19 @@ class Visualizer:
             # Detect gap facing faces for 8-view plot
             gap_faces = self._detect_gap_facing_faces(centroids, normals)
 
-            # Create 3D plots (3 normalization methods)
-            for norm_method in ['linear', 'percentile', 'power']:
-                files_3d = self._plot_surface_charge_3d(
-                    vertices, faces, charge, wavelength, polarization,
-                    pol_idx, moments, norm_method
-                )
-                saved_files.extend(files_3d)
+            # Create 3D plots (percentile normalization only)
+            files_3d = self._plot_surface_charge_3d(
+                vertices, faces, charge, wavelength, polarization,
+                pol_idx, moments, 'percentile'
+            )
+            saved_files.extend(files_3d)
 
-            # Create 8-view 2D projections (3 normalization methods)
-            for norm_method in ['linear', 'percentile', 'power']:
-                files_2d = self._plot_surface_charge_2d_8views(
-                    centroids, normals, charge, wavelength, polarization,
-                    pol_idx, moments, gap_faces, norm_method
-                )
-                saved_files.extend(files_2d)
+            # Create 8-view 2D projections (percentile normalization only)
+            files_2d = self._plot_surface_charge_2d_8views(
+                centroids, normals, charge, wavelength, polarization,
+                pol_idx, moments, gap_faces, 'percentile'
+            )
+            saved_files.extend(files_2d)
 
             # Core-shell cutaway views (percentile norm only)
             if is_core_shell:
@@ -2463,5 +2461,6 @@ class Visualizer:
                 out_idx += 1
 
         return expanded
+
 
 

@@ -50,8 +50,11 @@ class CoreShellSeparator(object):
             self._centers = [np.array([0.0, 0.0, 0.0])]
 
         # Thresholds between consecutive layers
+        # Rounded cube의 max Chebyshev = size/2 (flat face)
+        # 다음 layer의 min Chebyshev > size/2 (corner에서도)
+        # → threshold = inner layer의 size/2로 설정하면 정확히 분리됨
         for i in range(len(self._sizes) - 1):
-            threshold = (self._sizes[i] / 2.0 + self._sizes[i + 1] / 2.0) / 2.0
+            threshold = self._sizes[i] / 2.0
             self._thresholds.append(threshold)
 
     def is_core_shell_structure(self) -> bool:

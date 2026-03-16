@@ -147,10 +147,34 @@ class CoreShellSeparator(object):
         return layer_indices == len(self._sizes) - 1
 
     def get_cutaway_mask(self,
-            centroids: np.ndarray) -> np.ndarray:
+            centroids: np.ndarray,
+            vertices: Optional[np.ndarray] = None,
+            faces: Optional[np.ndarray] = None) -> np.ndarray:
         # y >= 0: show all faces (shell visible from outside)
         # y < 0: show core only (shell removed to expose core)
         layer_indices, _ = self.classify_faces(centroids)
         core_mask = layer_indices == 0
-        upper_half = centroids[:, 1] >= 0
+
+        if vertices is not None and faces is not None:
+            # Vertex-based: shell face는 모든 vertex가 y>=0일 때만 표시
+            faces_int = faces.astype(np.int64) - 1  # 1-based → 0-based
+
+            if np.issubdtype(faces.dtype, np.floating):
+                nan_mask = np.isnan(faces)
+                faces_int[nan_mask] = 0
+                vert_y = vertices[faces_int.ravel(), 1].reshape(len(faces), -1)
+                vert_y[nan_mask] = np.inf
+            else:
+                vert_y = vertices[faces_int.ravel(), 1].reshape(len(faces), -1)
+
+            min_y = vert_y.min(axis = 1)
+
+            # Shell: min_y >= 0 이어야 표시, Core: 항상 표시
+            upper_half = np.ones(len(centroids), dtype = bool)
+            shell_mask = ~core_mask
+            upper_half[shell_mask & (min_y < 0)] = False
+        else:
+            # Fallback: centroid 기준
+            upper_half = centroids[:, 1] >= 0
+
         return upper_half | core_mask

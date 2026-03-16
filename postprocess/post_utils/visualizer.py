@@ -1885,7 +1885,7 @@ class Visualizer:
             if is_core_shell:
                 core_mask = separator.get_core_mask(centroids)
                 shell_mask = separator.get_shell_mask(centroids)
-                cutaway_mask = separator.get_cutaway_mask(centroids)
+                cutaway_mask = separator.get_cutaway_mask(centroids, vertices, faces)
 
                 for mask, suf in [(core_mask, 'core'), (shell_mask, 'shell'), (cutaway_mask, 'cutaway')]:
                     files_3d = self._plot_surface_charge_3d(

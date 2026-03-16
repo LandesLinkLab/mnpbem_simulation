@@ -1990,6 +1990,22 @@ class Visualizer:
                 plt.close(fig)
                 return []
 
+        # Backface culling: remove faces pointing away from camera
+        v0, v1, v2 = verts_tri[:, 0], verts_tri[:, 1], verts_tri[:, 2]
+        tri_normals = np.cross(v1 - v0, v2 - v0)
+        tri_normals /= (np.linalg.norm(tri_normals, axis=1, keepdims=True) + 1e-10)
+        elev_rad = np.radians(ax.elev)
+        azim_rad = np.radians(ax.azim)
+        cam_dir = np.array([
+            np.cos(elev_rad) * np.cos(azim_rad),
+            np.cos(elev_rad) * np.sin(azim_rad),
+            np.sin(elev_rad)
+        ])
+        # MNPBEM winding gives inward cross-product normals, so flip condition
+        front_facing = np.sum(tri_normals * cam_dir, axis=1) < 0.1
+        verts_tri = verts_tri[front_facing]
+        charge_normalized = charge_normalized[front_facing]
+
         # Create 3D polygon collection
         poly = Poly3DCollection(verts_tri, alpha=0.9, edgecolor='k', linewidth=0.3)
         poly.set_array(charge_normalized)

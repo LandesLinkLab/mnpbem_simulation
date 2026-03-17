@@ -16,21 +16,33 @@ class CoreShellSeparator(object):
         self._rotation_angle = 0.0
         self._tilt_angle = 0.0
         self._tilt_axis = np.array([0.0, 1.0, 0.0])
+        self._geometry_type = 'cube'
+        self._is_connected = False
+        self._rod_half_barrel = 0.0
         self._setup_geometry()
 
     def _setup_geometry(self) -> None:
-        shell_layers = self.config.get('shell_layers', [])
-        if not shell_layers:
-            return
+        structure = self.config.get('structure', '')
 
+        if structure == 'core_shell_rod':
+            self._setup_rod()
+        elif self.config.get('shell_layers', []):
+            self._setup_cube()
+
+    def _setup_cube(self) -> None:
+        shell_layers = self.config['shell_layers']
         core_size = self.config.get('core_size', 30)
         self._sizes = [core_size]
         for thickness in shell_layers:
             self._sizes.append(self._sizes[-1] + 2 * thickness)
 
         self._is_core_shell = True
+        self._geometry_type = 'cube'
 
         structure = self.config.get('structure', '')
+        if 'connected' in structure:
+            self._is_connected = True
+
         if 'dimer' in structure:
             gap = self.config.get('gap', 10)
             offset = self.config.get('offset', [0, 0, 0])
@@ -46,16 +58,24 @@ class CoreShellSeparator(object):
                 self.config.get('tilt_axis', [0, 1, 0]), dtype = float
             )
         else:
-            # Monomer: center at origin
             self._centers = [np.array([0.0, 0.0, 0.0])]
 
-        # Thresholds between consecutive layers
-        # Rounded cube의 max Chebyshev = size/2 (flat face)
-        # 다음 layer의 min Chebyshev > size/2 (corner에서도)
-        # → threshold = inner layer의 size/2로 설정하면 정확히 분리됨
         for i in range(len(self._sizes) - 1):
             threshold = self._sizes[i] / 2.0
             self._thresholds.append(threshold)
+
+    def _setup_rod(self) -> None:
+        core_diameter = self.config['core_diameter']
+        shell_thickness = self.config['shell_thickness']
+        height = self.config['height']
+        shell_diameter = core_diameter + 2 * shell_thickness
+
+        self._sizes = [core_diameter, shell_diameter]
+        self._centers = [np.array([0.0, 0.0, 0.0])]
+        self._thresholds = [core_diameter / 2.0]
+        self._rod_half_barrel = (height - shell_diameter) / 2.0
+        self._geometry_type = 'rod'
+        self._is_core_shell = True
 
     def is_core_shell_structure(self) -> bool:
         return self._is_core_shell
@@ -99,6 +119,15 @@ class CoreShellSeparator(object):
             local = local @ inv_rotation.T
         return np.max(np.abs(local), axis = 1)
 
+    def _capsule_distance(self,
+            centroids: np.ndarray,
+            center: np.ndarray,
+            half_barrel: float) -> np.ndarray:
+        local = centroids - center
+        x_clamped = np.clip(local[:, 0], -half_barrel, half_barrel)
+        dx = local[:, 0] - x_clamped
+        return np.sqrt(dx ** 2 + local[:, 1] ** 2 + local[:, 2] ** 2)
+
     def classify_faces(self,
             centroids: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
         n_faces = len(centroids)
@@ -107,10 +136,15 @@ class CoreShellSeparator(object):
 
         if len(self._centers) == 1:
             # Monomer
-            inv_rot = self._get_inverse_rotation(0)
-            cheby_dist = self._chebyshev_distance(
-                centroids, self._centers[0], inv_rot
-            )
+            if self._geometry_type == 'rod':
+                dist = self._capsule_distance(
+                    centroids, self._centers[0], self._rod_half_barrel
+                )
+            else:
+                inv_rot = self._get_inverse_rotation(0)
+                dist = self._chebyshev_distance(
+                    centroids, self._centers[0], inv_rot
+                )
         else:
             # Dimer — assign each face to nearest particle (Euclidean)
             dist_to_p1 = np.linalg.norm(centroids - self._centers[0], axis = 1)
@@ -118,23 +152,23 @@ class CoreShellSeparator(object):
             p2_mask = dist_to_p2 < dist_to_p1
             particle_indices[p2_mask] = 1
 
-            cheby_dist = np.empty(n_faces, dtype = float)
+            dist = np.empty(n_faces, dtype = float)
 
             p1_mask = ~p2_mask
             if np.any(p1_mask):
                 inv_rot_p1 = self._get_inverse_rotation(0)
-                cheby_dist[p1_mask] = self._chebyshev_distance(
+                dist[p1_mask] = self._chebyshev_distance(
                     centroids[p1_mask], self._centers[0], inv_rot_p1
                 )
             if np.any(p2_mask):
                 inv_rot_p2 = self._get_inverse_rotation(1)
-                cheby_dist[p2_mask] = self._chebyshev_distance(
+                dist[p2_mask] = self._chebyshev_distance(
                     centroids[p2_mask], self._centers[1], inv_rot_p2
                 )
 
         # Classify layers based on thresholds
         for i, threshold in enumerate(self._thresholds):
-            layer_indices[cheby_dist > threshold] = i + 1
+            layer_indices[dist > threshold] = i + 1
 
         return layer_indices, particle_indices
 
@@ -180,4 +214,17 @@ class CoreShellSeparator(object):
             # Fallback: centroid 기준
             upper_half = centroids[:, 1] >= 0
 
-        return upper_half | core_mask
+        result = upper_half | core_mask
+
+        # Connected dimer: gap region의 shell face 제거
+        if self._is_connected and len(self._centers) == 2:
+            core_half = self._sizes[0] / 2.0
+            p1_inner_x = self._centers[0][0] + core_half
+            p2_inner_x = self._centers[1][0] - core_half
+            gap_x_min = min(p1_inner_x, p2_inner_x)
+            gap_x_max = max(p1_inner_x, p2_inner_x)
+            in_gap = (centroids[:, 0] >= gap_x_min) & (centroids[:, 0] <= gap_x_max)
+            shell_mask = ~core_mask
+            result[shell_mask & in_gap] = False
+
+        return result

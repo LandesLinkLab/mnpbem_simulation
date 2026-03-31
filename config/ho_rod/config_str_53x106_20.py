@@ -33,7 +33,7 @@ args['structure'] = 'core_shell_rod'
 args['core_diameter'] = 53  # nm
 args['shell_thickness'] = 20  # nm (total diameter = 25nm)
 args['height'] = 146  # nm (total length along z-axis)
-args['mesh_density'] = 2  # element size in nm (smaller = finer mesh)
+args['mesh_density'] = 2.2  # element size in nm (smaller = finer mesh)
 args['materials'] = ['gold', 'polymer']  # [core, shell]
 # Legacy mode (optional): use nphi, ntheta, nz instead of mesh_density
 # args['nphi'] = 15    # circumference divisions

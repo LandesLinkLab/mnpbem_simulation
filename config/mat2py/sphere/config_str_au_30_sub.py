@@ -24,7 +24,7 @@ args['structure_name'] = 'my_structure'
 # --- Sphere ---
 args['structure'] = 'sphere'
 args['diameter'] = 30  # nm
-args['mesh_density'] = 2  # element size in nm (smaller = finer mesh)
+args['mesh_density'] = 5  # element size in nm (smaller = finer mesh)
 args['materials'] = ['gold']
 # Legacy mode (optional): use nphi, ntheta, nz instead of mesh_density
 # args['nphi'] = 15

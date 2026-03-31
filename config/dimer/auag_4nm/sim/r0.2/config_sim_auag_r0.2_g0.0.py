@@ -108,7 +108,7 @@ args['propagation_dirs'] = [
 # Wavelength range for spectrum calculation
 # Format: [start_nm, end_nm, num_points]
 
-args['wavelength_range'] = [500, 1000, 100]  # 400-800 nm, 100 points
+args['wavelength_range'] = [300, 1000, 140]  # 400-800 nm, 100 points
 
 # Examples:
 # args['wavelength_range'] = [300, 1500, 240]  # Broad UV to NIR
@@ -134,10 +134,10 @@ args['relcutoff'] = 3
 # ============================================================================
 
 # Calculate optical cross sections (scattering, absorption, extinction)
-args['calculate_cross_sections'] = False
+args['calculate_cross_sections'] = True
 
 # Calculate electric field distribution
-args['calculate_fields'] = True
+args['calculate_fields'] = False
 
 # Field calculation region (only used if calculate_fields=True)
 args['field_region'] = {

@@ -228,3 +228,4 @@ class CoreShellSeparator(object):
             result[shell_mask & in_gap] = False
 
         return result
+

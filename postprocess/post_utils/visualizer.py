@@ -81,6 +81,12 @@ class Visualizer:
             sc_files = self.plot_surface_charge(data)
             plots_created.extend(sc_files)
 
+            # Surface charge phase analysis (Re/Im/Amplitude/Phase)
+            if self.verbose:
+                print("\n  Creating surface charge phase analysis plots...")
+            phase_files = self.plot_surface_charge_phase_analysis(data)
+            plots_created.extend(phase_files)
+
         return plots_created
     
     def plot_spectrum(self, data):
@@ -2461,6 +2467,333 @@ class Visualizer:
                 out_idx += 1
 
         return expanded
+
+    # ================================================================
+    # Surface Charge Phase Analysis
+    # ================================================================
+
+    def plot_surface_charge_phase_analysis(self, data):
+        """
+        Create Re/Im/Amplitude/Phase surface charge plots for Fano resonance analysis.
+
+        For each surface charge entry, generates:
+        - Re[σ]: Real part (in-phase with excitation)
+        - Im[σ]: Imaginary part (out-of-phase, π/2 shifted)
+        - |σ|: Amplitude
+        - arg(σ): Phase angle (-π to +π)
+
+        All saved to surface_charge_phase/ subfolder.
+        """
+        if 'surface_charge' not in data or not data['surface_charge']:
+            if self.verbose:
+                print("  No surface charge data available for phase analysis")
+            return []
+
+        # Create subfolder
+        phase_dir = os.path.join(self.output_dir, 'surface_charge_phase')
+        os.makedirs(phase_dir, exist_ok=True)
+
+        saved_files = []
+
+        # Define the four components to plot
+        components = [
+            ('real', 'Re[σ]', 'RdBu_r', True),     # (key, label, cmap, symmetric)
+            ('imag', 'Im[σ]', 'RdBu_r', True),
+            ('amplitude', '|σ|', 'hot', False),
+            ('phase', 'arg(σ)', 'twilight', False),
+        ]
+
+        for sc_data in data['surface_charge']:
+            wavelength = sc_data['wavelength']
+            polarization = sc_data['polarization']
+            pol_idx = sc_data.get('polarization_idx', 1)
+            vertices = sc_data['vertices']
+            faces = sc_data['faces']
+            centroids = sc_data['centroids']
+            normals = sc_data.get('normals')
+            charge = sc_data['charge']
+
+            if wavelength is None or charge is None or centroids is None:
+                continue
+
+            if self.verbose:
+                print(f"  Phase analysis: λ={wavelength:.1f}nm, pol={pol_idx}")
+
+            # Ensure charge is complex
+            charge_complex = np.asarray(charge, dtype=complex)
+
+            # Detect gap faces
+            gap_faces = self._detect_gap_facing_faces(centroids, normals)
+
+            # Extract four components
+            charge_components = {
+                'real': np.real(charge_complex),
+                'imag': np.imag(charge_complex),
+                'amplitude': np.abs(charge_complex),
+                'phase': np.angle(charge_complex),  # radians, [-π, +π]
+            }
+
+            for comp_key, comp_label, cmap, symmetric in components:
+                comp_data = charge_components[comp_key]
+
+                # 8-view plot
+                files_2d = self._plot_charge_component_8views(
+                    centroids, normals, comp_data, wavelength, polarization,
+                    pol_idx, gap_faces, comp_key, comp_label, cmap, symmetric,
+                    phase_dir
+                )
+                saved_files.extend(files_2d)
+
+                # 3D plot
+                files_3d = self._plot_charge_component_3d(
+                    vertices, faces, charge_complex, comp_key, comp_label,
+                    cmap, symmetric, wavelength, polarization, pol_idx,
+                    phase_dir
+                )
+                saved_files.extend(files_3d)
+
+        return saved_files
+
+    def _plot_charge_component_8views(self, centroids, normals, comp_data,
+                                      wavelength, polarization, pol_idx,
+                                      gap_faces, comp_key, comp_label,
+                                      cmap, symmetric, save_dir):
+        """
+        Create 8-view 2D projection for a single charge component.
+
+        Args:
+            comp_data: Real-valued array (one of Re, Im, |σ|, arg(σ))
+            comp_key: String key for filename ('real', 'imag', 'amplitude', 'phase')
+            comp_label: Display label (e.g. 'Re[σ]')
+            cmap: Colormap name
+            symmetric: If True, colorbar is symmetric around 0
+            save_dir: Directory to save output
+        """
+        fig, axes = plt.subplots(2, 4, figsize=(24, 12))
+
+        # Normalize
+        if comp_key == 'phase':
+            # Phase: fixed range [-π, +π], no normalization needed
+            comp_normalized = comp_data
+            vmin, vmax = -np.pi, np.pi
+            cbar_label = 'Phase (rad)'
+        elif symmetric:
+            # Re/Im: percentile-based symmetric normalization
+            p95 = np.percentile(np.abs(comp_data), 95)
+            if p95 < 1e-10:
+                p95 = np.max(np.abs(comp_data)) + 1e-30
+            comp_normalized = np.clip(comp_data / p95, -1, 1)
+            vmin, vmax = -1, 1
+            cbar_label = f'Normalized {comp_label}'
+        else:
+            # Amplitude: [0, max] with percentile
+            p95 = np.percentile(comp_data, 95)
+            if p95 < 1e-10:
+                p95 = np.max(comp_data) + 1e-30
+            comp_normalized = np.clip(comp_data / p95, 0, 1)
+            vmin, vmax = 0, 1
+            cbar_label = f'Normalized {comp_label}'
+
+        # Standard 6 views
+        standard_views = [
+            ('+X view', 'x+', (1, 2), 'y (nm)', 'z (nm)'),
+            ('-X view', 'x-', (1, 2), 'y (nm)', 'z (nm)'),
+            ('+Y view', 'y+', (0, 2), 'x (nm)', 'z (nm)'),
+            ('-Y view', 'y-', (0, 2), 'x (nm)', 'z (nm)'),
+            ('+Z view', 'z+', (0, 1), 'x (nm)', 'y (nm)'),
+            ('-Z view', 'z-', (0, 1), 'x (nm)', 'y (nm)'),
+        ]
+
+        scatter = None
+
+        for idx, (view_name, direction, axes_idx, xlabel, ylabel) in enumerate(standard_views):
+            ax = axes.flat[idx]
+            outer_indices = self._detect_outer_surface_faces(centroids, normals, direction)
+
+            if len(outer_indices) > 0:
+                filtered_centroids = centroids[outer_indices]
+                filtered_comp = comp_normalized[outer_indices]
+                x_proj = filtered_centroids[:, axes_idx[0]]
+                y_proj = filtered_centroids[:, axes_idx[1]]
+                scatter = ax.scatter(x_proj, y_proj, c=filtered_comp, cmap=cmap,
+                                     s=50, vmin=vmin, vmax=vmax, edgecolors='k', linewidth=0.3)
+            else:
+                ax.text(0.5, 0.5, 'No outer surface\nfaces detected', ha='center', va='center',
+                        transform=ax.transAxes, fontsize=12, color='gray')
+
+            ax.set_xlabel(xlabel, fontsize=10)
+            ax.set_ylabel(ylabel, fontsize=10)
+            ax.set_title(view_name, fontsize=11, fontweight='bold')
+            ax.set_aspect('equal')
+            ax.grid(True, alpha=0.3)
+
+        # Gap views
+        gap_view_configs = [
+            ('Gap+ (P1→Gap)', gap_faces.get('particle1', []), (1, 2), 'y (nm)', 'z (nm)'),
+            ('Gap- (P2→Gap)', gap_faces.get('particle2', []), (1, 2), 'y (nm)', 'z (nm)'),
+        ]
+
+        for idx, (view_name, face_indices, axes_idx, xlabel, ylabel) in enumerate(gap_view_configs):
+            ax = axes.flat[6 + idx]
+
+            if len(face_indices) > 0:
+                gap_centroids = centroids[face_indices]
+                gap_comp = comp_normalized[face_indices]
+                x_proj = gap_centroids[:, axes_idx[0]]
+                y_proj = gap_centroids[:, axes_idx[1]]
+                scatter = ax.scatter(x_proj, y_proj, c=gap_comp, cmap=cmap,
+                                     s=80, vmin=vmin, vmax=vmax, edgecolors='k', linewidth=0.3)
+            else:
+                ax.text(0.5, 0.5, 'No gap faces\ndetected', ha='center', va='center',
+                        transform=ax.transAxes, fontsize=12, color='gray')
+
+            ax.set_xlabel(xlabel, fontsize=10)
+            ax.set_ylabel(ylabel, fontsize=10)
+            ax.set_title(view_name, fontsize=11, fontweight='bold', color='darkred')
+            ax.set_aspect('equal')
+            ax.grid(True, alpha=0.3)
+
+        # Colorbar
+        if scatter is not None:
+            fig.subplots_adjust(right=0.92)
+            cbar_ax = fig.add_axes([0.94, 0.15, 0.012, 0.7])
+            cbar = fig.colorbar(scatter, cax=cbar_ax)
+            cbar.set_label(cbar_label, fontsize=11)
+            if comp_key == 'phase':
+                cbar.set_ticks([-np.pi, -np.pi/2, 0, np.pi/2, np.pi])
+                cbar.set_ticklabels(['-π', '-π/2', '0', 'π/2', 'π'])
+
+        # Title
+        pol_str = self._format_vector_label(polarization)
+        fig.suptitle(f'Surface Charge {comp_label} - 8 Views\n'
+                     f'λ = {wavelength:.1f} nm, Pol = {pol_str}',
+                     fontsize=13, fontweight='bold')
+
+        plt.tight_layout(rect=[0, 0.02, 0.92, 0.96])
+
+        # Save to phase subfolder
+        base_filename = f'charge_{comp_key}_8views_pol{pol_idx}_lambda{wavelength:.0f}nm'
+        saved = self._save_figure_to_dir(fig, base_filename, save_dir)
+        plt.close(fig)
+        return saved
+
+    def _plot_charge_component_3d(self, vertices, faces, charge_complex,
+                                   comp_key, comp_label, cmap, symmetric,
+                                   wavelength, polarization, pol_idx, save_dir):
+        """
+        Create 3D surface mesh plot for a single charge component.
+        """
+        from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+
+        fig = plt.figure(figsize=(12, 10))
+        ax = fig.add_subplot(111, projection='3d')
+
+        # Process faces
+        faces_clean = self._process_faces_for_plotting(faces)
+        verts_tri = vertices[faces_clean]
+
+        # Extract component from complex charge (per-face)
+        charge_for_faces = self._replicate_charge_for_split_faces(faces, charge_complex, faces_clean)
+
+        if comp_key == 'real':
+            comp_data = np.real(charge_for_faces)
+        elif comp_key == 'imag':
+            comp_data = np.imag(charge_for_faces)
+        elif comp_key == 'amplitude':
+            comp_data = np.abs(charge_for_faces)
+        else:  # phase
+            comp_data = np.angle(charge_for_faces)
+
+        # Normalize
+        if comp_key == 'phase':
+            comp_plot = comp_data
+            vmin, vmax = -np.pi, np.pi
+        elif symmetric:
+            p95 = np.percentile(np.abs(comp_data), 95)
+            if p95 < 1e-10:
+                p95 = np.max(np.abs(comp_data)) + 1e-30
+            comp_plot = np.clip(comp_data / p95, -1, 1)
+            vmin, vmax = -1, 1
+        else:
+            p95 = np.percentile(comp_data, 95)
+            if p95 < 1e-10:
+                p95 = np.max(comp_data) + 1e-30
+            comp_plot = np.clip(comp_data / p95, 0, 1)
+            vmin, vmax = 0, 1
+
+        # Backface culling
+        v0, v1, v2 = verts_tri[:, 0], verts_tri[:, 1], verts_tri[:, 2]
+        tri_normals = np.cross(v1 - v0, v2 - v0)
+        tri_normals /= (np.linalg.norm(tri_normals, axis=1, keepdims=True) + 1e-10)
+        elev_rad = np.radians(ax.elev)
+        azim_rad = np.radians(ax.azim)
+        cam_dir = np.array([
+            np.cos(elev_rad) * np.cos(azim_rad),
+            np.cos(elev_rad) * np.sin(azim_rad),
+            np.sin(elev_rad)
+        ])
+        front_facing = np.sum(tri_normals * cam_dir, axis=1) < 0.1
+        verts_tri = verts_tri[front_facing]
+        comp_plot = comp_plot[front_facing]
+
+        # Create polygon collection
+        poly = Poly3DCollection(verts_tri, alpha=0.9, edgecolor='k', linewidth=0.3)
+        poly.set_array(comp_plot)
+        poly.set_cmap(cmap)
+        poly.set_clim(vmin, vmax)
+        ax.add_collection3d(poly)
+
+        # Set axis limits
+        all_verts = vertices
+        margin = 5
+        ax.set_xlim(all_verts[:, 0].min() - margin, all_verts[:, 0].max() + margin)
+        ax.set_ylim(all_verts[:, 1].min() - margin, all_verts[:, 1].max() + margin)
+        ax.set_zlim(all_verts[:, 2].min() - margin, all_verts[:, 2].max() + margin)
+        ax.set_xlabel('x (nm)')
+        ax.set_ylabel('y (nm)')
+        ax.set_zlabel('z (nm)')
+
+        # Colorbar
+        cbar = fig.colorbar(poly, ax=ax, shrink=0.6, pad=0.1)
+        if comp_key == 'phase':
+            cbar.set_label('Phase (rad)', fontsize=11)
+            cbar.set_ticks([-np.pi, -np.pi/2, 0, np.pi/2, np.pi])
+            cbar.set_ticklabels(['-π', '-π/2', '0', 'π/2', 'π'])
+        elif symmetric:
+            cbar.set_label(f'Normalized {comp_label}', fontsize=11)
+        else:
+            cbar.set_label(f'Normalized {comp_label}', fontsize=11)
+
+        # Title
+        pol_str = self._format_vector_label(polarization)
+        ax.set_title(f'Surface Charge {comp_label}\n'
+                     f'λ = {wavelength:.1f} nm, Pol = {pol_str}',
+                     fontsize=13, fontweight='bold')
+
+        # Aspect ratio
+        x_range = vertices[:, 0].max() - vertices[:, 0].min()
+        y_range = vertices[:, 1].max() - vertices[:, 1].min()
+        z_range = vertices[:, 2].max() - vertices[:, 2].min()
+        max_range = max(x_range, y_range, z_range)
+        ax.set_box_aspect([x_range / max_range, y_range / max_range, z_range / max_range])
+
+        plt.tight_layout()
+
+        base_filename = f'charge_{comp_key}_3d_pol{pol_idx}_lambda{wavelength:.0f}nm'
+        saved = self._save_figure_to_dir(fig, base_filename, save_dir)
+        plt.close(fig)
+        return saved
+
+    def _save_figure_to_dir(self, fig, base_filename, save_dir):
+        """Save figure to a specific directory (for subfolder output)."""
+        saved_files = []
+        for fmt in self.plot_format:
+            filepath = os.path.join(save_dir, f'{base_filename}.{fmt}')
+            fig.savefig(filepath, dpi=self.dpi, bbox_inches='tight')
+            saved_files.append(filepath)
+            if self.verbose:
+                print(f"    Saved: {filepath}")
+        return saved_files
 
 
 

@@ -133,10 +133,10 @@ args['relcutoff'] = 3
 # ============================================================================
 
 # Calculate optical cross sections (scattering, absorption, extinction)
-args['calculate_cross_sections'] = True
+args['calculate_cross_sections'] = False
 
 # Calculate electric field distribution
-args['calculate_fields'] = False
+args['calculate_fields'] = True
 
 # Field calculation region (only used if calculate_fields=True)
 args['field_region'] = {
@@ -148,7 +148,7 @@ args['field_region'] = {
 # Field calculation options
 args['field_mindist'] = 0.5     # Minimum distance from particle surface (nm)
 args['field_nmax'] = 2000       # Work off calculation in portions (for large grids)
-args['field_wavelength_idx'] = [553, 568, 663, 684, 687, 717, 728, 796, 816, 825, 972, 990]  # Which wavelength to calculate fields: 'middle', 'peak', or integer index
+args['field_wavelength_idx'] = [543, 560, 626, 632, 662, 687, 706, 731, 737, 762, 771, 796, 808, 835, 848, 857, 869, 957, 994]  # Which wavelength to calculate fields: 'middle', 'peak', or integer index
 
 # ============================================================================
 # FIELD DATA EXPORT OPTIONS (NEW)

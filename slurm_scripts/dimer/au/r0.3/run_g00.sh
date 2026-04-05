@@ -14,6 +14,7 @@ module load miniconda3/24.9.2
 
 source "$(conda info --base)/etc/profile.d/conda.sh"
 conda activate mnpbem
+export LD_LIBRARY_PATH=$CONDA_PREFIX/lib:$LD_LIBRARY_PATH
 
 echo "Job started on $(date)"
 
